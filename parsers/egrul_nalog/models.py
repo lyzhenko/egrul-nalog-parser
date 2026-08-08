@@ -1,5 +1,7 @@
-from sqlalchemy import Boolean, Column, DateTime, Index, Integer, JSON, String, func
-from sqlalchemy.orm import declarative_base
+import os
+
+from sqlalchemy import Boolean, Column, DateTime, Index, Integer, JSON, String, create_engine, func
+from sqlalchemy.orm import declarative_base, sessionmaker
 
 Base = declarative_base()
 
@@ -18,3 +20,17 @@ class EgrulCompanyCache(Base):
     from_cache = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
+
+
+# ---------------------------------------------------------------------------
+# Подключение к БД
+# ---------------------------------------------------------------------------
+# TODO: вынести конфигурацию БД в общий модуль оркестратора, когда парсер
+# будет подключён к нему (сейчас парсер управляет своим хранилищем сам).
+
+DATABASE_URL = os.environ.get("EGRUL_DATABASE_URL", "sqlite:///egrul_nalog.db")
+
+engine = create_engine(DATABASE_URL, future=True)
+SessionLocal = sessionmaker(bind=engine, future=True, expire_on_commit=False)
+
+Base.metadata.create_all(engine)
