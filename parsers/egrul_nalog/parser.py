@@ -1,10 +1,19 @@
-"""Парсер сведений ЕГРЮЛ с сайта egrul.nalog.ru."""
+"""Парсер сведений ЕГРЮЛ с сайта egrul.nalog.ru
+
+Файл намеренно не разбит на несколько модулей для соответствия структуре модуля из ТЗ: по ТЗ парсер оркестратора
+это одна точка входа (класс, реализующий BaseParser), а разбор ответа,
+выбор движка requests/playwright и нормализация карточек — детали реализации
+этого же класса, а не самостоятельные переиспользуемые модули. Отдельными
+файлами вынесено только то, что действительно независимо: ORM-модель
+(models.py), исключения (exceptions.py) и логер (logger.py)
+"""
 
 import re
 import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import requests
 
@@ -20,20 +29,20 @@ from parsers.egrul_nalog.exceptions import (
     CaptchaRequiredError,
     EgrulApiUnavailableError,
     InvalidInputError,
+    NetworkError,
     ParseStructureError,
 )
 from parsers.egrul_nalog.logger import parser_log
 from parsers.egrul_nalog.models import EgrulCompanyCache, SessionLocal
 
 EGRUL_BASE_URL = "https://egrul.nalog.ru/"
-_SEARCH_URL = "https://egrul.nalog.ru/"
 _RESULT_URL_TEMPLATE = "https://egrul.nalog.ru/search-result/{search_id}"
 _REQUEST_TIMEOUT = 15
 _POLL_INTERVAL_SECONDS = 1.0
 _POLL_MAX_ATTEMPTS = 15
 _USER_AGENT = "Mozilla/5.0 (compatible; EgrulNalogParser/1.0)"
 
-# Селекторы разметки сайта — уточняются на этапе тестирования против живого DOM (ТЗ п.3.2).
+# Селекторы разметки сайта — уточняются на этапе тестирования против живого DOM
 _SELECTOR_QUERY_INPUT = "#query"
 _SELECTOR_EXACT_CHECKBOX = "#opt_exact_match"
 _SELECTOR_SEARCH_BUTTON = "#btnSearch"
@@ -43,13 +52,13 @@ _SELECTOR_CAPTCHA = "#captcha, .captcha"
 
 _DEBUG_HTML_DIR = Path(__file__).resolve().parents[2] / "logs" / "parsers" / "debug_html"
 
-# Реальный набор ключей ответа внутреннего API уточняется на этапе тестирования,
-# поэтому сопоставление сделано по нескольким вероятным вариантам с сохранением
-# нераспознанных полей карточки в "extra" (ТЗ п.3.2.10 — "любые иные поля").
+# Реальный набор ключей ответа внутреннего API,
+# сопоставление сделано по нескольким вероятным вариантам с сохранением
+# нераспознанных полей карточки в extra
 _FULL_NAME_KEYS = ("n", "name", "full_name", "c")
 _INN_KEYS = ("i", "inn")
-_OGRN_KEYS = ("r", "ogrn")
-_KPP_KEYS = ("k", "kpp")
+_OGRN_KEYS = ("o", "ogrn")
+_KPP_KEYS = ("p", "kpp")
 _ADDRESS_KEYS = ("a", "address", "adr")
 _DIRECTOR_KEYS = ("g", "director", "director_name", "fio", "head")
 
@@ -64,11 +73,16 @@ class EgrulNalogParser(BaseParser):
     DESCRIPTION = "Парсер сведений ЕГРЮЛ с сайта egrul.nalog.ru"
     SUPPORTED_INPUT_TYPES = [InputType.INN, InputType.COMPANY_NAME]
 
-    def __init__(self, exact_search: bool = True, region: list[str] | None = None):
+    def __init__(self, exact_search: bool = True, region: list[str] | None = None) -> None:
         self.exact_search = exact_search
         self.region = region
 
     def can_handle(self, input_type: InputType, value: str) -> bool:
+        """Проверяет, поддерживает ли парсер тип и формат входных данных.
+
+        Raises:
+            InvalidInputError: ИНН не из 10/12 цифр или пустое название компании.
+        """
         if input_type not in self.SUPPORTED_INPUT_TYPES:
             return False
 
@@ -85,6 +99,7 @@ class EgrulNalogParser(BaseParser):
         return True
 
     def parse(self, input_data: CeleryParseInputSchema) -> ParseResultSchema:
+        """Ищет каждое значение из `input_data.input_values` на egrul.nalog.ru"""
         task_id = str(uuid.uuid4())  # TODO: использовать task_id текущей Celery-задачи от оркестратора
 
         items = [
@@ -94,9 +109,7 @@ class EgrulNalogParser(BaseParser):
 
         return ParseResultSchema(items=items)
 
-    # ------------------------------------------------------------------
     # Обработка одного значения
-    # ------------------------------------------------------------------
 
     def _parse_value(
         self, task_id: str, input_type: InputType, value: str, force: bool
@@ -109,7 +122,7 @@ class EgrulNalogParser(BaseParser):
             # TODO: кэширование — перед запросом к сайту проверить наличие свежих данных
             # в БД по task_id или input_type + value. Если есть и force != True — вернуть из кэша.
 
-            query = self._build_query(input_type, value)
+            query = value.strip()
             cards = self._fetch_cards(query)
             data = {"results": cards, "total_found": len(cards)}
 
@@ -127,29 +140,24 @@ class EgrulNalogParser(BaseParser):
 
         except CaptchaRequiredError:
             parser_log.error(f"Обнаружена капча при поиске {input_type.value}={value!r}")
-            # TODO: проставить TaskStatus.FAILED в Celery (через оркестратор)
-            # TODO: при наличии кэша — отдать его с флагом cache_warning
-            return ParseResultItemSchema(
-                value=value, status=TaskStatus.FAILED, error="CAPTCHA", parsed_at=datetime.now(UTC)
-            )
+            return self._failed_result(value, "CAPTCHA")
 
         except ParseStructureError:
             parser_log.exception(f"Структура страницы изменилась при разборе {input_type.value}={value!r}")
-            # TODO: проставить TaskStatus.FAILED в Celery (через оркестратор)
-            return ParseResultItemSchema(
-                value=value, status=TaskStatus.FAILED, error="PARSE_ERROR", parsed_at=datetime.now(UTC)
-            )
+            return self._failed_result(value, "PARSE_ERROR")
 
         except Exception as exc:
             parser_log.exception(f"Ошибка парсинга {input_type.value}={value!r}")
-            # TODO: проставить TaskStatus.FAILED в Celery (через оркестратор)
-            # TODO: при наличии кэша — отдать его с флагом cache_warning
-            return ParseResultItemSchema(
-                value=value, status=TaskStatus.FAILED, error=str(exc), parsed_at=datetime.now(UTC)
-            )
+            return self._failed_result(value, str(exc))
+
+    @staticmethod
+    def _failed_result(value: str, error: str) -> ParseResultItemSchema:
+        # TODO: проставить TaskStatus.FAILED в Celery (через оркестратор)
+        # TODO: при наличии кэша — отдать его с флагом cache_warning
+        return ParseResultItemSchema(value=value, status=TaskStatus.FAILED, error=error, parsed_at=datetime.now(UTC))
 
     def _save_result(
-        self, task_id: str, input_data: tuple[InputType, str], data: dict, from_cache: bool
+        self, task_id: str, input_data: tuple[InputType, str], data: dict[str, Any], from_cache: bool
     ) -> None:
         input_type, value = input_data
 
@@ -167,17 +175,9 @@ class EgrulNalogParser(BaseParser):
 
         parser_log.debug(f"Результат сохранён в БД: task_id={task_id}, query_value={value!r}")
 
-    # ------------------------------------------------------------------
     # Запрос к сайту
-    # ------------------------------------------------------------------
 
-    def _build_query(self, input_type: InputType, value: str) -> str:
-        value = value.strip()
-        if self.exact_search and input_type == InputType.COMPANY_NAME:
-            return f'"{value}"'
-        return value
-
-    def _fetch_cards(self, query: str) -> list[dict]:
+    def _fetch_cards(self, query: str) -> list[dict[str, Any]]:
         parser_log.debug("Выбор движка: попытка получить данные через внутреннее API (requests)")
 
         try:
@@ -191,19 +191,26 @@ class EgrulNalogParser(BaseParser):
         parser_log.debug("Данные получены через playwright")
         return cards
 
-    def _fetch_via_requests(self, query: str) -> list[dict]:
+    def _fetch_via_requests(self, query: str) -> list[dict[str, Any]]:
         parser_log.debug(f"Отправка поискового запроса через requests: {query!r}")
 
         session = requests.Session()
         session.headers.update({"User-Agent": _USER_AGENT})
 
+        # Поля и порядок соответствуют реальному запросу браузера
+        # nameEq="on" — это и есть чекбокс "искать по точному соответствию наименования"
+        # (без чекбокса поле в форме отсутствует вовсе, а не пустое).
         payload = {
+            "vyp3CaptchaToken": "",
+            "page": "",
             "query": query,
             "region": ",".join(self.region) if self.region else "",
             "PreventChromeAutocomplete": "",
         }
+        if self.exact_search:
+            payload["nameEq"] = "on"
 
-        response = session.post(_SEARCH_URL, data=payload, timeout=_REQUEST_TIMEOUT)
+        response = session.post(EGRUL_BASE_URL, data=payload, timeout=_REQUEST_TIMEOUT)
         response.raise_for_status()
 
         try:
@@ -249,7 +256,8 @@ class EgrulNalogParser(BaseParser):
 
         raise EgrulApiUnavailableError("Превышено время ожидания ответа внутреннего API")
 
-    def _fetch_via_playwright(self, query: str) -> list[dict]:
+    def _fetch_via_playwright(self, query: str) -> list[dict[str, Any]]:
+        from playwright.sync_api import Error as PlaywrightError
         from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
         from playwright.sync_api import sync_playwright
 
@@ -260,21 +268,47 @@ class EgrulNalogParser(BaseParser):
             page = browser.new_page(user_agent=_USER_AGENT)
 
             try:
-                page.goto(EGRUL_BASE_URL, timeout=self.WINDOW_TIMEOUT * 1000)
-                page.fill(_SELECTOR_QUERY_INPUT, query)
+                # PlaywrightError — сеть/DNS/соединение, PlaywrightTimeoutError — сайт отвечает, но не успел за WINDOW_TIMEOUT.
+                # Оба случая означают "сайт недоступен", а не изменение структуры страницы.
+                try:
+                    response = page.goto(EGRUL_BASE_URL, timeout=self.WINDOW_TIMEOUT * 1000)
+                except PlaywrightError as exc:
+                    reason = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
+                    raise NetworkError(f"Сайт egrul.nalog.ru не отвечает: {reason}") from exc
 
-                if self.exact_search:
-                    page.check(_SELECTOR_EXACT_CHECKBOX)
-
-                page.click(_SELECTOR_SEARCH_BUTTON)
+                if response is None or response.status >= 400:
+                    status = response.status if response else "нет ответа"
+                    raise NetworkError(f"Сайт egrul.nalog.ru вернул статус {status}")
 
                 if page.query_selector(_SELECTOR_CAPTCHA):
                     raise CaptchaRequiredError("Обнаружена капча на странице поиска")
 
-                page.wait_for_selector(
-                    f"{_SELECTOR_RESULT_ITEM}, {_SELECTOR_NO_RESULTS}",
-                    timeout=self.WINDOW_TIMEOUT * 1000,
-                )
+                try:
+                    page.fill(_SELECTOR_QUERY_INPUT, query)
+
+                    if self.exact_search:
+                        page.check(_SELECTOR_EXACT_CHECKBOX)
+
+                    page.click(_SELECTOR_SEARCH_BUTTON)
+                except PlaywrightTimeoutError as exc:
+                    self._dump_html_for_debug(page.content())
+                    raise ParseStructureError(
+                        "Не удалось найти форму поиска — структура страницы изменилась"
+                    ) from exc
+
+                if page.query_selector(_SELECTOR_CAPTCHA):
+                    raise CaptchaRequiredError("Обнаружена капча на странице поиска")
+
+                try:
+                    page.wait_for_selector(
+                        f"{_SELECTOR_RESULT_ITEM}, {_SELECTOR_NO_RESULTS}",
+                        timeout=self.WINDOW_TIMEOUT * 1000,
+                    )
+                except PlaywrightTimeoutError as exc:
+                    self._dump_html_for_debug(page.content())
+                    raise ParseStructureError(
+                        "Не удалось дождаться результатов поиска — структура страницы изменилась"
+                    ) from exc
 
                 if page.query_selector(_SELECTOR_NO_RESULTS):
                     return []
@@ -282,20 +316,12 @@ class EgrulNalogParser(BaseParser):
                 cards = page.query_selector_all(_SELECTOR_RESULT_ITEM)
                 return [self._extract_card_from_dom(card.inner_text()) for card in cards]
 
-            except PlaywrightTimeoutError as exc:
-                self._dump_html_for_debug(page.content())
-                raise ParseStructureError(
-                    "Не удалось дождаться результатов поиска — структура страницы изменилась"
-                ) from exc
-
             finally:
                 browser.close()
 
-    # ------------------------------------------------------------------
     # Извлечение и нормализация карточек
-    # ------------------------------------------------------------------
 
-    def _normalize_card(self, row: dict) -> dict:
+    def _normalize_card(self, row: dict[str, Any]) -> dict[str, Any]:
         known_keys = {
             *_FULL_NAME_KEYS,
             *_INN_KEYS,
@@ -321,14 +347,14 @@ class EgrulNalogParser(BaseParser):
         return card
 
     @staticmethod
-    def _first_value(row: dict, keys: tuple) -> str | None:
+    def _first_value(row: dict[str, Any], keys: tuple[str, ...]) -> str | None:
         for key in keys:
             value = row.get(key)
             if value:
                 return value
         return None
 
-    def _extract_card_from_dom(self, text: str) -> dict:
+    def _extract_card_from_dom(self, text: str) -> dict[str, Any]:
         lines = [line.strip() for line in text.splitlines() if line.strip()]
 
         inn_match = _INN_RE.search(text)
