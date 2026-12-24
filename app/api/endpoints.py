@@ -1,16 +1,17 @@
 """API endpoint'ы для поиска организаций ЕГРЮЛ."""
 
-from fastapi import APIRouter, HTTPException, Path, Query
+from fastapi import APIRouter, HTTPException, Path
 
+from app.base import InputType
 from app.models.schemas import (
     ErrorResponse,
     HealthResponse,
     SearchByInnRequest,
     SearchByNameRequest,
+    SearchRequest,
     SearchResponse,
 )
 from app.services.parser_service import check_database, get_cached, search
-from parsers.base import InputType
 
 router = APIRouter()
 

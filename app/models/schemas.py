@@ -1,16 +1,10 @@
 """Pydantic-схемы для API запросов и ответов."""
 
-from enum import Enum
 from typing import Any
 
 from pydantic import BaseModel, Field
 
-
-class InputType(str, Enum):
-    """Тип входных данных для поиска."""
-
-    INN = "inn"
-    COMPANY_NAME = "company_name"
+from app.base import InputType
 
 
 class SearchRequest(BaseModel):

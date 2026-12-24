@@ -16,7 +16,7 @@ LOG_DIR = Path(__file__).resolve().parents[2] / "logs" / "parsers"
 _sink_ids: dict[str, int] = {}
 
 
-def _create_logger(component: str) -> "Logger":
+def _create_logger(component: str) -> Logger:
     """Создаёт loguru, привязанный к отдельному файловому sinkу компонента."""
     LOG_DIR.mkdir(parents=True, exist_ok=True)
 

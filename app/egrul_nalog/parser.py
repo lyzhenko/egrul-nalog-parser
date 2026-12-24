@@ -17,7 +17,7 @@ from typing import Any
 
 import requests
 
-from parsers.base import (
+from app.base import (
     BaseParser,
     CeleryParseInputSchema,
     InputType,
@@ -25,15 +25,15 @@ from parsers.base import (
     ParseResultSchema,
     TaskStatus,
 )
-from parsers.egrul_nalog.exceptions import (
+from app.egrul_nalog.exceptions import (
     CaptchaRequiredError,
     EgrulApiUnavailableError,
     InvalidInputError,
     NetworkError,
     ParseStructureError,
 )
-from parsers.egrul_nalog.logger import parser_log
-from parsers.egrul_nalog.models import EgrulCompanyCache, SessionLocal
+from app.egrul_nalog.logger import parser_log
+from app.egrul_nalog.models import EgrulCompanyCache, SessionLocal
 
 EGRUL_BASE_URL = "https://egrul.nalog.ru/"
 _RESULT_URL_TEMPLATE = "https://egrul.nalog.ru/search-result/{search_id}"
@@ -111,9 +111,7 @@ class EgrulNalogParser(BaseParser):
 
     # Обработка одного значения
 
-    def _parse_value(
-        self, task_id: str, input_type: InputType, value: str, force: bool
-    ) -> ParseResultItemSchema:
+    def _parse_value(self, task_id: str, input_type: InputType, value: str, force: bool) -> ParseResultItemSchema:
         parser_log.info(f"Старт парсинга: input_type={input_type.value}, value={value!r}")
 
         # TODO: проставить статус TaskStatus.PROCESSING в Celery (через оркестратор или колбэк)
@@ -226,9 +224,7 @@ class EgrulNalogParser(BaseParser):
             raise EgrulApiUnavailableError("Внутреннее API не вернуло идентификатор поиска")
 
         for _ in range(_POLL_MAX_ATTEMPTS):
-            result_response = session.get(
-                _RESULT_URL_TEMPLATE.format(search_id=search_id), timeout=_REQUEST_TIMEOUT
-            )
+            result_response = session.get(_RESULT_URL_TEMPLATE.format(search_id=search_id), timeout=_REQUEST_TIMEOUT)
 
             if result_response.status_code == 503:
                 time.sleep(_POLL_INTERVAL_SECONDS)
@@ -268,7 +264,8 @@ class EgrulNalogParser(BaseParser):
             page = browser.new_page(user_agent=_USER_AGENT)
 
             try:
-                # PlaywrightError — сеть/DNS/соединение, PlaywrightTimeoutError — сайт отвечает, но не успел за WINDOW_TIMEOUT.
+                # PlaywrightError — сеть/DNS/соединение, PlaywrightTimeoutError — сайт отвечает,
+                # но не успел за WINDOW_TIMEOUT.
                 # Оба случая означают "сайт недоступен", а не изменение структуры страницы.
                 try:
                     response = page.goto(EGRUL_BASE_URL, timeout=self.WINDOW_TIMEOUT * 1000)
@@ -292,9 +289,7 @@ class EgrulNalogParser(BaseParser):
                     page.click(_SELECTOR_SEARCH_BUTTON)
                 except PlaywrightTimeoutError as exc:
                     self._dump_html_for_debug(page.content())
-                    raise ParseStructureError(
-                        "Не удалось найти форму поиска — структура страницы изменилась"
-                    ) from exc
+                    raise ParseStructureError("Не удалось найти форму поиска — структура страницы изменилась") from exc
 
                 if page.query_selector(_SELECTOR_CAPTCHA):
                     raise CaptchaRequiredError("Обнаружена капча на странице поиска")

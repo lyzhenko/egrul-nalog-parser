@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 class InputType(StrEnum):
     """Типы входных данных, которые могут обрабатывать парсеры."""
+
     INN = "inn"
     FIO = "fio"
     COMPANY_NAME = "company_name"
@@ -19,6 +20,7 @@ class InputType(StrEnum):
 
 class TaskStatus(StrEnum):
     """Статусы обработки задачи парсера."""
+
     PROCESSING = "processing"
     COMPLETED = "completed"
     FAILED = "failed"
@@ -27,6 +29,7 @@ class TaskStatus(StrEnum):
 # ---------------------------------------------------------------------------
 # Входные данные для Celery-задачи парсера
 # ---------------------------------------------------------------------------
+
 
 class CeleryParseInputSchema(BaseModel):
     """Схема входных данных для задачи парсера в Celery.
@@ -40,6 +43,7 @@ class CeleryParseInputSchema(BaseModel):
         input_values: Список значений для парсинга.
         force: Флаг принудительного парсинга, игнорирующего кэш.
     """
+
     parser_key: str
     input_type: InputType
     input_values: list[str]
@@ -50,6 +54,7 @@ class CeleryParseInputSchema(BaseModel):
 # ---------------------------------------------------------------------------
 # Результат обработки одного значения
 # ---------------------------------------------------------------------------
+
 
 class ParseResultItemSchema(BaseModel):
     """Результат парсинга одного значения.
@@ -64,6 +69,7 @@ class ParseResultItemSchema(BaseModel):
         cache_task_id: UUID задачи, из которой взят кэш.
         source_url: URL, с которого получены данные.
     """
+
     value: str
     status: TaskStatus
     data: dict[str, Any] | None = None
@@ -78,18 +84,21 @@ class ParseResultItemSchema(BaseModel):
 # Результат работы парсера
 # ---------------------------------------------------------------------------
 
+
 class ParseResultSchema(BaseModel):
     """Результат парсинга.
 
     Attributes:
         items: Список результатов по каждому значению.
     """
+
     items: list[ParseResultItemSchema]
 
 
 # ---------------------------------------------------------------------------
 # Абстрактный базовый класс парсера
 # ---------------------------------------------------------------------------
+
 
 class BaseParser(ABC):
     """Абстрактный парсер.
@@ -112,15 +121,11 @@ class BaseParser(ABC):
         super().__init_subclass__(**kwargs)
 
         if not isinstance(cls.KEY, str) or not cls.KEY:
-            raise TypeError(
-                f"{cls.__name__}: KEY должен быть непустой строкой. "
-                f"Укажите уникальный ключ парсера."
-            )
+            raise TypeError(f"{cls.__name__}: KEY должен быть непустой строкой. Укажите уникальный ключ парсера.")
 
         if not cls.SUPPORTED_INPUT_TYPES:
             raise TypeError(
-                f"{cls.__name__}: SUPPORTED_INPUT_TYPES не может быть пустым. "
-                f"Укажите список поддерживаемых типов."
+                f"{cls.__name__}: SUPPORTED_INPUT_TYPES не может быть пустым. Укажите список поддерживаемых типов."
             )
 
         for item in cls.SUPPORTED_INPUT_TYPES:
@@ -137,10 +142,7 @@ class BaseParser(ABC):
             )
 
         if not isinstance(cls.VERSION, str) or not cls.VERSION:
-            raise TypeError(
-                f"{cls.__name__}: VERSION должен быть непустой строкой. "
-                f"Укажите версию парсера."
-            )
+            raise TypeError(f"{cls.__name__}: VERSION должен быть непустой строкой. Укажите версию парсера.")
 
     # ------------------------------------------------------------------
     # Идентификация

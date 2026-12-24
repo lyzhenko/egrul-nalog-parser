@@ -9,13 +9,13 @@ from unittest.mock import patch
 
 import pytest
 
-from parsers.base import CeleryParseInputSchema, InputType, TaskStatus
-from parsers.egrul_nalog.exceptions import (
+from app.base import CeleryParseInputSchema, InputType, TaskStatus
+from app.egrul_nalog.exceptions import (
     CaptchaRequiredError,
     InvalidInputError,
     NetworkError,
 )
-from parsers.egrul_nalog.parser import EgrulNalogParser
+from app.egrul_nalog.parser import EgrulNalogParser
 
 
 def _input(input_type: InputType, value: str) -> CeleryParseInputSchema:
@@ -42,6 +42,7 @@ def test_successful_search_returns_completed_with_results(parser: EgrulNalogPars
 
     item = result.items[0]
     assert item.status == TaskStatus.COMPLETED
+    assert item.data is not None
     assert item.data["total_found"] == 1
     assert item.data["results"][0]["inn"] == "7707083893"
 
@@ -90,4 +91,5 @@ def test_network_error_returns_failed_without_raising(parser: EgrulNalogParser) 
 
     item = result.items[0]
     assert item.status == TaskStatus.FAILED
+    assert item.error is not None
     assert "не отвечает" in item.error

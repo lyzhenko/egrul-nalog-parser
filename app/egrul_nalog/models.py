@@ -1,11 +1,10 @@
-import os
 from datetime import datetime
 from typing import Any
 
 from sqlalchemy import JSON, DateTime, Index, create_engine, func
 from sqlalchemy.orm import Mapped, declarative_base, mapped_column, sessionmaker
 
-from parsers.egrul_nalog.config import DATABASE_URL
+from app.egrul_nalog.config import DATABASE_URL
 
 Base = declarative_base()
 
@@ -14,9 +13,7 @@ class EgrulCompanyCache(Base):
     """Кэш результатов поиска по ЕГРЮЛ"""
 
     __tablename__ = "egrul_company_cache"
-    __table_args__ = (
-        Index("ix_egrul_company_cache_input_type_query_value", "input_type", "query_value"),
-    )
+    __table_args__ = (Index("ix_egrul_company_cache_input_type_query_value", "input_type", "query_value"),)
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     task_id: Mapped[str] = mapped_column(index=True)
@@ -29,8 +26,15 @@ class EgrulCompanyCache(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
+
 engine = create_engine(DATABASE_URL, future=True)
 SessionLocal = sessionmaker(bind=engine, future=True, expire_on_commit=False)
 
-# Схема таблицы создаётся миграциями
-# так модуль можно импортировать и тестировать без живого подключения к MS SQL.
+
+def init_db() -> None:
+    """Создаёт таблицы в БД (для SQLite)."""
+    Base.metadata.create_all(bind=engine)
+
+
+# Автоматически создаём таблицы при импорте
+init_db()

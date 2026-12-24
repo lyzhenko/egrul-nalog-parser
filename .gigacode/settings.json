@@ -1,0 +1,21 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -m pytest -v *)",
+      "Bash(.venv\\Scripts\\python.exe -m pip install -e \".[dev]\" *)",
+      "Bash(uv sync --dev *)",
+      "Bash(uv pip install pytest *)",
+      "Bash(uv run python -c \"from app.main import app; print('FastAPI app loaded OK:', app.title)\" *)",
+      "Bash(git checkout *)",
+      "Bash(git reset *)",
+      "Bash(rmdir *)",
+      "Bash(git rm *)",
+      "Bash(git commit *)",
+      "Bash(git remote *)",
+      "Bash(del *)",
+      "Bash(uv run python -c \"from main import app; print('OK:', app.title)\" *)",
+      "Bash(mkdir *)"
+    ]
+  },
+  "$version": 4
+}

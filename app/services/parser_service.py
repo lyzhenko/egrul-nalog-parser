@@ -3,12 +3,11 @@
 from datetime import UTC, datetime
 
 from sqlalchemy import text
-from sqlalchemy.exc import OperationalError
 
-from parsers.base import InputType
-from parsers.egrul_nalog import EgrulNalogParser
-from parsers.egrul_nalog.config import CACHE_TTL_SECONDS
-from parsers.egrul_nalog.models import EgrulCompanyCache, SessionLocal
+from app.base import InputType
+from app.egrul_nalog import EgrulNalogParser
+from app.egrul_nalog.config import CACHE_TTL_SECONDS
+from app.egrul_nalog.models import EgrulCompanyCache, SessionLocal
 
 _parser = EgrulNalogParser(exact_search=True)
 
@@ -61,7 +60,7 @@ def search(query_value: str, input_type: InputType) -> dict:
         }
 
     # Выполняем поиск
-    from parsers.base import CeleryParseInputSchema
+    from app.base import CeleryParseInputSchema
 
     request = CeleryParseInputSchema(
         parser_key=_parser.KEY,
@@ -86,7 +85,7 @@ def search(query_value: str, input_type: InputType) -> dict:
     if item.status.value == "failed":
         raise Exception(f"Ошибка поиска: {item.error}")
 
-    data = item.data
+    data = item.data or {}
     cards = data.get("results", [])
 
     # Сохраняем в кэш
@@ -120,8 +119,9 @@ def get_cached(query_value: str) -> dict | None:
 def check_database() -> str:
     """Проверяет подключение к БД."""
     try:
-        with SessionLocal() as session:
-            session.execute(text("SELECT 1"))
+        session = SessionLocal()
+        session.execute(text("SELECT 1"))
+        session.close()
         return "connected"
-    except OperationalError:
-        return "disconnected"
+    except Exception as exc:
+        return f"disconnected: {exc}"
